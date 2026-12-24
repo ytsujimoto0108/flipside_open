@@ -3,6 +3,35 @@
 # Covers section 3.6 of the research protocol.
 #   3.6.1 Primary analysis  – implemented below
 #   3.6.2 Subgroup analysis – implemented in subgroup_analysis_rrr.R
+#
+# CORRECTED 2026-12-24 — GRADE imprecision classification.
+#
+#   The version of this script that produced the results published in
+#   J Clin Epidemiol 2027;201:112553 is permanently available at
+#   https://github.com/ytsujimoto0108/flipside_open at commit
+#   b62c33b9f9f2b8bcf9064920dec51c294701f0cf. Use that commit to audit the
+#   published numbers; this file is the corrected, current analysis.
+#
+#   That version counted crossings of the POSITIVE GRADE thresholds +13, +32
+#   and +62 per 1,000 only, while the absolute risk difference (ARD) is signed,
+#   being computed as (RR - 1) x CER. When an intervention reduces
+#   deaths, the mortality ARD interval extends below zero, where no threshold was
+#   defined, and the equivalent survival interval extends above zero. The boundary was not mapped
+#   together with the interval, so the count could change solely because the
+#   same absolute effect was expressed in the opposite direction. The error was
+#   raised in a Letter to the Editor.
+#
+#   The thresholds are now applied symmetrically about zero
+#   (+/-13, +/-32, +/-62 per 1,000), so that 32 fewer deaths per 1,000 and 32
+#   more survivors per 1,000 are one clinical boundary. GRADE imprecision
+#   changed in 982 of 2,071 meta-analyses (47%) rather than 1,211 (58%).
+#
+#   Columns grade_imp_orig / grade_imp_flip / grade_imp_diff now hold the
+#   corrected counts. The superseded positive-only counts are retained as
+#   grade_imp_orig_v1 / grade_imp_flip_v1 / grade_imp_diff_v1 so that the
+#   published Table 2 can be reproduced from this script. Pooling, control event
+#   rate estimation, zero-cell handling and every other analytic step are
+#   unchanged.
 
 suppressPackageStartupMessages({
   library(meta)      # metabin(), MH random-effects
@@ -39,8 +68,14 @@ out_dir      <- file.path(base_dir, "data", "results")
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 source(file.path(base_dir, "scripts", "cer_helpers.R"))
 
-# GRADE absolute-risk thresholds (events per 1000)
-GRADE_THRESHOLDS <- c(13, 32, 62) / 1000   # convert to proportions
+# GRADE absolute-effect thresholds (events per 1000, converted to proportions).
+# These mark the transitions between trivial, small, moderate and large effects
+# for death or survival outcomes. They describe effect MAGNITUDE, so they apply
+# to a reduction and to the corresponding increase alike, and must be specified
+# on the same signed scale as the ARD.
+GRADE_MAGNITUDES   <- c(13, 32, 62) / 1000
+THRESH_SYMMETRIC   <- sort(c(-GRADE_MAGNITUDES, GRADE_MAGNITUDES))  # corrected
+THRESH_POSITIVE_V1 <- GRADE_MAGNITUDES   # superseded; reproduces the published counts
 
 # ── Helper: MH random-effects RR for one meta-analysis ─────────────────────────
 #   Returns list(rr, lo, hi, k) or NULL if fewer than 2 estimable studies remain.
@@ -83,14 +118,15 @@ run_mh_rr <- function(e1, e2, n1, n2) {
 }
 
 # ── Helper: GRADE imprecision ──────────────────────────────────────────────────
-#   Returns the number of GRADE thresholds crossed by the 95% CI of ARD.
-grade_imprecision <- function(rr_lo, rr_hi, cer) {
+#   Returns the number of GRADE thresholds crossed by the 95% CI of the ARD.
+#   The ARD is signed, so `thresholds` must be given on the same signed scale.
+grade_imprecision <- function(rr_lo, rr_hi, cer, thresholds) {
   # Absolute risk difference from RR and baseline control event rate (CER)
   ard_lo <- (rr_lo - 1) * cer
   ard_hi <- (rr_hi - 1) * cer
   ard_range <- range(ard_lo, ard_hi)
   # Count thresholds (in proportion scale) crossed by the CI
-  sum(GRADE_THRESHOLDS > ard_range[1] & GRADE_THRESHOLDS < ard_range[2])
+  sum(thresholds > ard_range[1] & thresholds < ard_range[2])
 }
 
 is_significant_rr <- function(lo, hi) {
@@ -184,9 +220,19 @@ for (i in seq_len(nrow(meta_keys))) {
   # GRADE imprecision counts for:
   # 4) original RR orientation
   # 5) flipped-only RR (no reciprocal re-expression)
-  imp_orig     <- if (!is.na(cer_orig)) grade_imprecision(orig$lo, orig$hi, cer_orig) else NA_integer_
-  imp_flip_raw <- if (!is.na(cer_flip)) grade_imprecision(flip$lo, flip$hi, cer_flip) else NA_integer_
-  imp_diff     <- if (!is.na(imp_orig) && !is.na(imp_flip_raw)) imp_flip_raw - imp_orig else NA_integer_
+  imp <- function(lo, hi, cer, thresholds) {
+    if (is.na(cer)) NA_integer_ else grade_imprecision(lo, hi, cer, thresholds)
+  }
+  dif <- function(o, f) if (!is.na(o) && !is.na(f)) f - o else NA_integer_
+
+  imp_orig     <- imp(orig$lo, orig$hi, cer_orig, THRESH_SYMMETRIC)
+  imp_flip_raw <- imp(flip$lo, flip$hi, cer_flip, THRESH_SYMMETRIC)
+  imp_diff     <- dif(imp_orig, imp_flip_raw)
+
+  # Superseded positive-only counts, retained to reproduce the published Table 2
+  imp_orig_v1     <- imp(orig$lo, orig$hi, cer_orig, THRESH_POSITIVE_V1)
+  imp_flip_raw_v1 <- imp(flip$lo, flip$hi, cer_flip, THRESH_POSITIVE_V1)
+  imp_diff_v1     <- dif(imp_orig_v1, imp_flip_raw_v1)
   sig_orig     <- is_significant_rr(orig$lo, orig$hi)
   sig_flip_raw <- is_significant_rr(flip$lo, flip$hi)
   ci_ratio_orig <- ci_ratio(orig$lo, orig$hi)
@@ -257,6 +303,9 @@ for (i in seq_len(nrow(meta_keys))) {
     grade_imp_orig    = imp_orig,
     grade_imp_flip    = imp_flip_raw,
     grade_imp_diff    = imp_diff,
+    grade_imp_orig_v1 = imp_orig_v1,
+    grade_imp_flip_v1 = imp_flip_raw_v1,
+    grade_imp_diff_v1 = imp_diff_v1,
     stringsAsFactors  = FALSE
   )
 }
@@ -268,6 +317,24 @@ message(sprintf("  Estimable pairs: %d / %d meta-analyses", nrow(res), nrow(meta
 results_csv <- file.path(out_dir, "primary_analysis_results.csv")
 write.csv(res, results_csv, row.names = FALSE)
 message("  Wrote: ", results_csv)
+
+# ── Verification against the published output ─────────────────────────────────
+# The frozen copy of the output that produced J Clin Epidemiol 2027;201:112553.
+# The superseded positive-only counts must still match it exactly; if they do
+# not, something other than the imprecision classification has changed.
+published_csv <- file.path(out_dir, "published", "primary_analysis_results_20260625.csv")
+if (file.exists(published_csv)) {
+  pub <- read.csv(published_csv, stringsAsFactors = FALSE)
+  key <- function(d) paste(d$rm5_file, d$comparison_id, sep = "||")
+  m <- match(key(res), key(pub))
+  ok <- nrow(res) == nrow(pub) && !anyNA(m) &&
+        all(res$grade_imp_orig_v1 == pub$grade_imp_orig[m], na.rm = TRUE) &&
+        all(res$grade_imp_flip_v1 == pub$grade_imp_flip[m], na.rm = TRUE)
+  message("  Published-output check (positive-only counts): ", ifelse(ok, "PASS", "FAIL"))
+  if (!ok) stop("This script no longer reproduces the published imprecision counts.")
+} else {
+  message("  Published output not found; verification skipped.")
+}
 
 
 # ── Summary statistics (printed) ──────────────────────────────────────────────

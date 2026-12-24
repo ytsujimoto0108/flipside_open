@@ -9,6 +9,16 @@ Every script below implements one step described in the manuscript's Methods
 section (Screening / Data extraction / Data analysis). Section names in
 parentheses refer to that section.
 
+## Corrigendum
+
+The GRADE imprecision classification in `scripts/main_analysis.R` has been corrected.
+The published version counted only the positive thresholds (+13, +32, +62 per 1,000)
+against a signed absolute risk difference. The thresholds are now applied symmetrically
+about zero. GRADE imprecision changed in 982 of 2,071 meta-analyses (47%), not 1,211 (58%).
+Other results are unchanged. The code that produced the published results is at commit
+`b62c33b9f9f2b8bcf9064920dec51c294701f0cf`. The superseded counts are still output in the
+`grade_imp_*_v1` columns.
+
 ## Pipeline
 
 ```text
